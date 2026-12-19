@@ -104,6 +104,19 @@ public final class BookModes {
         minecraft.setScreen(new QuestBookScreen());
     }
 
+    /**
+     * The quest-book key and the inventory book button: open on quests, whatever mode the book showed last. Only
+     * an addon's own key or the book's toggle opens another mode.
+     */
+    public static void openQuestBook() {
+        openQuestBook(() -> Minecraft.getInstance().setScreen(new QuestBookScreen()));
+    }
+
+    static void openQuestBook(Runnable showBook) {
+        rememberMode(QUESTS);
+        showBook.run();
+    }
+
     public static ThemeSnapshot theme() {
         ThemeSnapshot now = theme;
         if (now != null) {

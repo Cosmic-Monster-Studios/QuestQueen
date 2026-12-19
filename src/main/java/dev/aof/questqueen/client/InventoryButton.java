@@ -2,7 +2,6 @@ package dev.aof.questqueen.client;
 
 import dev.aof.questqueen.QuestConfig;
 import dev.aof.questqueen.QuestQueen;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
@@ -31,7 +30,7 @@ public final class InventoryButton {
     private static final class BookButton extends Button {
         BookButton() {
             super(0, 0, W, H, Component.translatableWithFallback("questqueen.inventory.button", "Quest Book"),
-                    button -> Minecraft.getInstance().setScreen(new QuestBookScreen()), DEFAULT_NARRATION);
+                    button -> BookModes.openQuestBook(), DEFAULT_NARRATION);
             setTooltip(Tooltip.create(Component.translatableWithFallback("questqueen.inventory.button", "Quest Book")));
         }
 
