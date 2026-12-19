@@ -1,5 +1,6 @@
 package dev.aof.questqueen;
 
+import dev.aof.questqueen.client.BookModes;
 import dev.aof.questqueen.client.ClientQuestState;
 import dev.aof.questqueen.client.EditorBridge;
 import dev.aof.questqueen.client.QuestBookScreen;
@@ -92,7 +93,7 @@ public class QuestQueenClient {
             if (minecraft.screen instanceof QuestBookScreen) {
                 minecraft.setScreen(null);
             } else if (minecraft.screen == null) {
-                minecraft.setScreen(new QuestBookScreen());
+                BookModes.openQuestBook();
             }
         }
     }
