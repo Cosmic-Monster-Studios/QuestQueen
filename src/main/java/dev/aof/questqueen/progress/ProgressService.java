@@ -599,6 +599,10 @@ public final class ProgressService {
             grantGuarded(player.getGameProfile().getName(), chapterId, tile.id(), "scroll " + scroll,
                     () -> grantScroll(player, scroll, false));
         }
+        if (tile.rewards().stream().anyMatch(StageReward.class::isInstance)) {
+            grantGuarded(player.getGameProfile().getName(), chapterId, tile.id(), "stages owed from earlier claims",
+                    () -> TeamStages.settle(player));
+        }
     }
 
     /**
