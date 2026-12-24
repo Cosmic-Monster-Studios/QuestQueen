@@ -627,7 +627,10 @@ public final class ClientQuestState {
         if (task == null) {
             return TileNames.text(tile);
         }
-        return TaskVerbs.verb(task);
+        // An advancement can say what it asks for; the word "Advancement" cannot. The pin already does this.
+        return task.advancementId().flatMap(ClientQuestState::advancementInfo)
+                .map(info -> info.title().getString()).filter(title -> !title.isBlank())
+                .orElseGet(() -> TaskVerbs.verb(task));
     }
 
     /**
