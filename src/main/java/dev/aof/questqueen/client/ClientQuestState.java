@@ -617,9 +617,10 @@ public final class ClientQuestState {
             return "DONE".equals(count) ? "" : count;
         }
         String questId = chapter.id() + "/" + tile.id();
+        boolean tileDone = progress.tileCompleted(chapter.id().toString(), tile.id());
         int done = 0;
         for (int i = 0; i < tasks; i++) {
-            if (progress.taskCompleted(questId, Integer.toString(i))) {
+            if (tileDone || progress.taskCompleted(questId, Integer.toString(i))) {
                 done++;
             }
         }

@@ -4290,7 +4290,8 @@ public class QuestBookScreen extends Screen {
         String label = "SUBMIT";
         for (int i = 0; i < tile.tasks().size(); i++) {
             Task task = tile.tasks().get(i);
-            if (needsClaim(task.type()) && !ClientQuestState.progress.taskCompleted(questId, Integer.toString(i))) {
+            if (!tileDone && needsClaim(task.type())
+                    && !ClientQuestState.progress.taskCompleted(questId, Integer.toString(i))) {
                 action = true;
                 label = actionLabel(task.type());
                 break;
