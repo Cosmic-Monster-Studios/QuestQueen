@@ -164,6 +164,17 @@
               }
             }
           }
+        },
+        "fork": {
+          "type": "object",
+          "description": "The pop-up that opens when this quest is claimed and two or more XOR arrows lead on from it, in the pack's own words. Every field is optional; what is left out keeps the book's words.",
+          "properties": {
+            "title": { "type": "string" },
+            "subtitle": { "type": "string" },
+            "body": { "type": "array", "items": { "type": "string" }, "description": "One paragraph each." },
+            "button": { "type": "string" },
+            "tag": { "type": "string", "description": "The small label on the pop-up's top edge." }
+          }
         }
       }
     },

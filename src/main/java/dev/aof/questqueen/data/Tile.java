@@ -21,7 +21,8 @@ public record Tile(
         Optional<JumpTarget> target,
         Optional<HiddenUntil> hiddenUntil,
         Optional<String> requiredStage,
-        Optional<Gate> requires
+        Optional<Gate> requires,
+        Optional<ForkText> fork
 ) {
     public static final Codec<Tile> CODEC = RecordCodecBuilder.create(instance -> instance.group(
             Codec.STRING.fieldOf("id").forGetter(Tile::id),
@@ -35,7 +36,8 @@ public record Tile(
             JumpTarget.CODEC.optionalFieldOf("target").forGetter(Tile::target),
             HiddenUntil.CODEC.optionalFieldOf("hidden_until").forGetter(Tile::hiddenUntil),
             Codec.STRING.optionalFieldOf("required_stage").forGetter(Tile::requiredStage),
-            Gate.CODEC.optionalFieldOf("requires").forGetter(Tile::requires)
+            Gate.CODEC.optionalFieldOf("requires").forGetter(Tile::requires),
+            ForkText.CODEC.optionalFieldOf("fork").forGetter(Tile::fork)
     ).apply(instance, Tile::new));
 
     public Tile {
@@ -43,6 +45,7 @@ public record Tile(
         rewards = List.copyOf(rewards);
         scrolls = List.copyOf(scrolls);
         requires = requires == null ? Optional.empty() : requires;
+        fork = fork == null ? Optional.empty() : fork;
     }
 
     /** A tile with no {@code requires}: every parent it has is drawn as a link. */
@@ -53,24 +56,32 @@ public record Tile(
                 Optional.empty());
     }
 
+    /** A tile with no {@code fork}: a fork it leads to is announced in the book's own words. */
+    public Tile(String id, GridPos pos, String title, String description, Optional<Icon> icon, List<Task> tasks,
+                List<Reward> rewards, List<ResourceLocation> scrolls, Optional<JumpTarget> target,
+                Optional<HiddenUntil> hiddenUntil, Optional<String> requiredStage, Optional<Gate> requires) {
+        this(id, pos, title, description, icon, tasks, rewards, scrolls, target, hiddenUntil, requiredStage, requires,
+                Optional.empty());
+    }
+
     public Tile withPos(GridPos newPos) {
-        return new Tile(id, newPos, title, description, icon, tasks, rewards, scrolls, target, hiddenUntil, requiredStage, requires);
+        return new Tile(id, newPos, title, description, icon, tasks, rewards, scrolls, target, hiddenUntil, requiredStage, requires, fork);
     }
 
     public Tile withTitle(String newTitle) {
-        return new Tile(id, pos, newTitle, description, icon, tasks, rewards, scrolls, target, hiddenUntil, requiredStage, requires);
+        return new Tile(id, pos, newTitle, description, icon, tasks, rewards, scrolls, target, hiddenUntil, requiredStage, requires, fork);
     }
 
     public Tile withDescription(String newDescription) {
-        return new Tile(id, pos, title, newDescription, icon, tasks, rewards, scrolls, target, hiddenUntil, requiredStage, requires);
+        return new Tile(id, pos, title, newDescription, icon, tasks, rewards, scrolls, target, hiddenUntil, requiredStage, requires, fork);
     }
 
     public Tile withTasks(List<Task> newTasks) {
-        return new Tile(id, pos, title, description, icon, newTasks, rewards, scrolls, target, hiddenUntil, requiredStage, requires);
+        return new Tile(id, pos, title, description, icon, newTasks, rewards, scrolls, target, hiddenUntil, requiredStage, requires, fork);
     }
 
     public Tile withRewards(List<Reward> newRewards) {
-        return new Tile(id, pos, title, description, icon, tasks, newRewards, scrolls, target, hiddenUntil, requiredStage, requires);
+        return new Tile(id, pos, title, description, icon, tasks, newRewards, scrolls, target, hiddenUntil, requiredStage, requires, fork);
     }
 
     public static Tile blank(String id, int x, int y) {
