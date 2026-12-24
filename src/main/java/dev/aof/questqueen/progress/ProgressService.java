@@ -76,7 +76,8 @@ public final class ProgressService {
 
     /**
      * Complete the tiles whose tasks are all done but whose last task never completed here: a pack update dropped the
-     * task that was still open. Without this the book shows them completed and refuses their rewards.
+     * task that was still open, or somebody joined a party and brought the rest. Without this the book shows them
+     * completed and refuses their rewards.
      */
     private static void settleFinishedTiles(ServerPlayer player) {
         for (Chapter chapter : QuestDefinitions.chapters()) {
@@ -154,6 +155,9 @@ public final class ProgressService {
         String team = TeamService.current(player);
         ProgressSnapshot cached = SNAPSHOT_CACHE.get(player.getUUID());
         if (TeamService.takeGrew(player.getUUID()) || cached != null && !cached.teamId().equals(team)) {
+            // Two books put together can finish a quest that neither had finished.
+            invalidatePlayer(player.getUUID());
+            settleFinishedTiles(player);
             syncNow(player);
             // A new team: its shared stage rewards are now this player's too. Leaving revokes nothing.
             catchUpTeamStages(player);
@@ -406,7 +410,7 @@ public final class ProgressService {
             return false;
         }
         // Claimed before granting: a reward that throws must not leave the tile claimable again.
-        writeProgress(teamId, questId, "claimed", TeamService.nextClaim(teamId), true);
+        writeProgress(teamId, questId, "claimed", TeamService.numberClaim(teamId), true);
         grantTileRewards(player, chapterId, tile.get());
         player.playNotifySound(SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 0.4F, 1.2F);
         player.sendSystemMessage(Component.translatable("questqueen.rewards_claimed", TileNames.title(tile.get())));
@@ -442,7 +446,7 @@ public final class ProgressService {
                         || hasChoiceReward(tile)) {
                     continue;
                 }
-                writeProgress(teamId, questId, "claimed", TeamService.nextClaim(teamId), true);
+                writeProgress(teamId, questId, "claimed", TeamService.numberClaim(teamId), true);
                 grantTileRewards(player, chapterId, tile);
                 claimed.add(tile);
             }
@@ -749,7 +753,7 @@ public final class ProgressService {
                 }
                 // Claimed before granting, as in claimTileRewards: a throwing reward must not reopen the pick.
                 writeProgress(teamId, questId, "choice", option, true);
-                writeProgress(teamId, questId, "claimed", TeamService.nextClaim(teamId), true);
+                writeProgress(teamId, questId, "claimed", TeamService.numberClaim(teamId), true);
                 // Sibling non-choice rewards (loot / xp / item / …) grant with the pick — one settle.
                 grantTileRewards(player, chapterId, tile.get());
                 grantGuarded(player.getGameProfile().getName(), chapterId, tileId, "choice option " + option,
