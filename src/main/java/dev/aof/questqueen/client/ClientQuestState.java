@@ -1,8 +1,11 @@
 package dev.aof.questqueen.client;
 
+import dev.aof.questqueen.compat.Stages;
 import dev.aof.questqueen.data.TileNames;
 import dev.aof.questqueen.data.Chapter;
 import dev.aof.questqueen.data.ChapterTree;
+import dev.aof.questqueen.data.ForkText;
+import dev.aof.questqueen.data.Gate;
 import dev.aof.questqueen.data.GateCondition;
 import dev.aof.questqueen.data.GateEvaluator;
 import dev.aof.questqueen.data.GateOp;
@@ -11,6 +14,7 @@ import dev.aof.questqueen.data.QuestPack;
 import dev.aof.questqueen.data.Scroll;
 import dev.aof.questqueen.data.StartNodes;
 import dev.aof.questqueen.data.Tile;
+import dev.aof.questqueen.data.reward.StageReward;
 import dev.aof.questqueen.data.task.Task;
 import dev.aof.questqueen.data.task.TaskVerbs;
 import dev.aof.questqueen.net.PinC2S;
@@ -21,9 +25,13 @@ import net.minecraft.resources.ResourceLocation;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 public final class ClientQuestState {
     public static QuestPack pack = QuestPack.empty();
@@ -360,6 +368,114 @@ public final class ClientQuestState {
     }
 
     /**
+     * A quest that a locked one waits for. The title is blank when that quest is locked or hidden itself, since its own
+     * board doesn't name it yet either. The chapter is blank for a quest on the same board, and for one in a chapter
+     * that isn't listed yet.
+     */
+    public record LockReason(String title, String chapterTitle) {
+    }
+
+    /**
+     * What a locked quest waits for: the unfinished quests before it, the quest that gives its stage, then the quests
+     * behind conditions no arrow shows. Leaves out what no quest explains, such as a stage that only a script gives.
+     */
+    public static List<LockReason> lockReasons(Chapter chapter, Tile tile) {
+        List<Link> inbound = inbound(chapter, tile);
+        List<GateCondition> undrawn = tile.requires().map(Gate::conditions).orElse(List.of());
+        GateOp join = inbound.isEmpty() ? tile.requires().map(Gate::op).orElse(GateOp.AND) : GateEvaluator.joinOp(inbound);
+        List<Link> unfinished = incompleteParents(chapter, tile);
+        List<LockReason> parents = unfinished.stream()
+                .flatMap(link -> chapter.tile(link.from()).stream())
+                .map(parent -> reason(chapter, chapter, parent))
+                .toList();
+        List<LockReason> others = unmetReasons(chapter, undrawn);
+
+        Set<LockReason> reasons = new LinkedHashSet<>();
+        if (join == GateOp.AND) {
+            reasons.addAll(parents);
+        } else if (join != GateOp.NOT && unfinished.size() == inbound.size() && undrawn.stream().noneMatch(ClientQuestState::extraMet)) {
+            // Any one of them is enough, so they make one reason together.
+            String names = Stream.concat(parents.stream(), others.stream())
+                    .map(reason -> reason.title().isBlank() ? "ANOTHER QUEST" : reason.title())
+                    .distinct().collect(Collectors.joining(" OR "));
+            if (!names.isEmpty()) {
+                reasons.add(new LockReason(names, ""));
+            }
+        }
+        reasons.addAll(unmetReasons(chapter, tile.requiredStage().map(stage -> new GateCondition("stage", stage)).stream().toList()));
+        reasons.addAll(unmetReasons(chapter, inbound.stream().flatMap(link -> link.gate().conditions().stream()).toList()));
+        if (join == GateOp.AND) {
+            reasons.addAll(others);
+        }
+        return List.copyOf(reasons);
+    }
+
+    private static final int LOCK_LINES = 3;
+
+    /** {@link #lockReasons} the way the pop-up lists them: up to three, then how many more there are. */
+    public static List<String> lockLines(List<LockReason> reasons) {
+        List<String> lines = new ArrayList<>();
+        for (LockReason reason : reasons.subList(0, Math.min(LOCK_LINES, reasons.size()))) {
+            String in = reason.chapterTitle();
+            String line = reason.title().isBlank()
+                    ? in.isBlank() ? "another locked quest" : "a locked quest in " + in
+                    : in.isBlank() ? reason.title() : reason.title() + " (" + in + ")";
+            lines.add(line.toUpperCase(Locale.ROOT));
+        }
+        if (lines.size() == 1) {
+            return List.of("LOCKED UNTIL: " + lines.getFirst());
+        }
+        if (!lines.isEmpty()) {
+            lines.addFirst("LOCKED UNTIL:");
+        }
+        if (reasons.size() > LOCK_LINES) {
+            lines.add("AND " + (reasons.size() - LOCK_LINES) + " MORE");
+        }
+        return lines;
+    }
+
+    /** Locked, although nothing before it on its own board is missing. */
+    public static boolean waitsElsewhere(Chapter chapter, Tile tile) {
+        List<Link> inbound = inbound(chapter, tile);
+        return !isUnlocked(chapter, tile) && GateEvaluator.evaluate(GateEvaluator.joinOp(inbound), inbound.stream()
+                .map(link -> progress.tileCompleted(chapter.id().toString(), link.from())).toList());
+    }
+
+    private static List<Link> inbound(Chapter chapter, Tile tile) {
+        return chapter.links().stream().filter(link -> link.to().equals(tile.id())).toList();
+    }
+
+    private static List<LockReason> unmetReasons(Chapter from, List<GateCondition> conditions) {
+        return conditions.stream().filter(condition -> !extraMet(condition)).flatMap(condition -> reason(from, condition).stream()).toList();
+    }
+
+    /** The quest behind a condition: the one it names, or the one that gives the stage. */
+    private static Optional<LockReason> reason(Chapter from, GateCondition condition) {
+        boolean stage = Stages.isStageType(condition.type());
+        if (!stage && !"quest_complete".equals(condition.type())) {
+            return Optional.empty();
+        }
+        for (Chapter chapter : pack.chapters()) {
+            for (Tile tile : chapter.tiles()) {
+                if (stage ? gives(tile, condition.id()) : condition.id().equals(chapter.id() + "/" + tile.id())) {
+                    return Optional.of(reason(from, chapter, tile));
+                }
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static LockReason reason(Chapter from, Chapter in, Tile tile) {
+        boolean listed = isChapterListed(in);
+        boolean named = listed && !isConcealed(in, tile) && visual(in, tile) != TileVisual.LOCKED;
+        return new LockReason(named ? TileNames.text(tile) : "", listed && !in.id().equals(from.id()) ? in.title() : "");
+    }
+
+    private static boolean gives(Tile tile, String stage) {
+        return tile.rewards().stream().anyMatch(reward -> reward instanceof StageReward given && given.stage().equals(stage));
+    }
+
+    /**
      * A quest that {@code from} leads to. {@code alsoNeeds} names the other unfinished quests an AND gate still
      * waits on, so it is empty when finishing {@code from} is enough; {@code open} is true once the quest is
      * already reachable.
@@ -466,6 +582,26 @@ public final class ClientQuestState {
         return chapter.id() + "/" + tileId;
     }
 
+    /** What the pop-up says about the fork {@code tileId} leads to: the pack's own words, or the book's. */
+    public static ForkText forkText(Chapter chapter, String tileId) {
+        return Optional.ofNullable(chapter).flatMap(in -> in.tile(tileId)).flatMap(Tile::fork).orElse(ForkText.DEFAULT);
+    }
+
+    /** What the choose-path banner calls the fork behind an {@link #xorKey}: its quest's title. */
+    public static String xorLabel(String key) {
+        int slash = key.lastIndexOf('/');
+        if (slash < 0) {
+            return key;
+        }
+        String tileId = key.substring(slash + 1);
+        return Optional.ofNullable(ResourceLocation.tryParse(key.substring(0, slash)))
+                .flatMap(ClientQuestState::chapter)
+                .flatMap(chapter -> chapter.tile(tileId))
+                .map(TileNames::text)
+                .orElse(tileId)
+                .toUpperCase(Locale.ROOT);
+    }
+
     private static List<Link> xorOuts(Chapter chapter, Tile tile) {
         return chapter.links().stream()
                 .filter(link -> link.from().equals(tile.id()) && link.gate().op() == GateOp.XOR)
@@ -491,7 +627,10 @@ public final class ClientQuestState {
         if (task == null) {
             return TileNames.text(tile);
         }
-        return TaskVerbs.verb(task);
+        // An advancement can say what it asks for; the word "Advancement" cannot. The pin already does this.
+        return task.advancementId().flatMap(ClientQuestState::advancementInfo)
+                .map(info -> info.title().getString()).filter(title -> !title.isBlank())
+                .orElseGet(() -> TaskVerbs.verb(task));
     }
 
     /**
@@ -617,9 +756,10 @@ public final class ClientQuestState {
             return "DONE".equals(count) ? "" : count;
         }
         String questId = chapter.id() + "/" + tile.id();
+        boolean tileDone = progress.tileCompleted(chapter.id().toString(), tile.id());
         int done = 0;
         for (int i = 0; i < tasks; i++) {
-            if (progress.taskCompleted(questId, Integer.toString(i))) {
+            if (tileDone || progress.taskCompleted(questId, Integer.toString(i))) {
                 done++;
             }
         }

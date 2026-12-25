@@ -66,8 +66,28 @@ public final class ProgressService {
         if (event.getEntity() instanceof ServerPlayer player) {
             TeamService.current(player);
             invalidatePlayer(player.getUUID());
-            syncNow(player);
+            // Both before the sync: StageLock announces no change for a stage granted during login, so the book
+            // would keep showing what that stage opens as locked.
             catchUpTeamStages(player);
+            settleFinishedTiles(player);
+            syncNow(player);
+        }
+    }
+
+    /**
+     * Complete the tiles whose tasks are all done but whose last task never completed here: a pack update dropped the
+     * task that was still open, or somebody joined a party and brought the rest. Without this the book shows them
+     * completed and refuses their rewards.
+     */
+    private static void settleFinishedTiles(ServerPlayer player) {
+        for (Chapter chapter : QuestDefinitions.chapters()) {
+            for (Tile tile : chapter.tiles()) {
+                String questId = ProgressSnapshot.questKey(chapter.id(), tile.id());
+                ProgressSnapshot snap = snapshot(player);
+                if (snap.completedTiles().contains(questId) && !snap.completedTasks().contains(questId + "/tile")) {
+                    maybeCompleteTile(player, chapter, tile);
+                }
+            }
         }
     }
 
@@ -127,12 +147,17 @@ public final class ProgressService {
     }
 
     /**
-     * Re-sync a player whose team changed since their snapshot was built (an FTB party join or leave). Writes
-     * already go to the new team; this refreshes what the book shows. Called from the general tick poll.
+     * Re-sync a player whose team changed since their snapshot was built (an FTB party join or leave), or whose party
+     * was given a new member's quests. Writes already go to the new team; this refreshes what the book shows. Called
+     * from the general tick poll.
      */
     public static void refreshTeam(ServerPlayer player) {
+        String team = TeamService.current(player);
         ProgressSnapshot cached = SNAPSHOT_CACHE.get(player.getUUID());
-        if (cached != null && !cached.teamId().equals(TeamService.current(player))) {
+        if (TeamService.takeGrew(player.getUUID()) || cached != null && !cached.teamId().equals(team)) {
+            // Two books put together can finish a quest that neither had finished.
+            invalidatePlayer(player.getUUID());
+            settleFinishedTiles(player);
             syncNow(player);
             // A new team: its shared stage rewards are now this player's too. Leaving revokes nothing.
             catchUpTeamStages(player);
@@ -358,8 +383,9 @@ public final class ProgressService {
         if (!isUnlocked(player, chapter.get(), tile.get())) {
             return false;
         }
-        return !isCompleted(TeamService.current(player), ProgressSnapshot.questKey(chapterId, tileId),
-                ProgressSnapshot.taskKey(taskIndex));
+        String questId = ProgressSnapshot.questKey(chapterId, tileId);
+        return !snapshot(player).completedTiles().contains(questId)
+                && !isCompleted(TeamService.current(player), questId, ProgressSnapshot.taskKey(taskIndex));
     }
 
     /**
@@ -384,7 +410,7 @@ public final class ProgressService {
             return false;
         }
         // Claimed before granting: a reward that throws must not leave the tile claimable again.
-        writeProgress(teamId, questId, "claimed", 1, true);
+        writeProgress(teamId, questId, "claimed", TeamService.numberClaim(teamId), true);
         grantTileRewards(player, chapterId, tile.get());
         player.playNotifySound(SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 0.4F, 1.2F);
         player.sendSystemMessage(Component.translatable("questqueen.rewards_claimed", TileNames.title(tile.get())));
@@ -420,7 +446,7 @@ public final class ProgressService {
                         || hasChoiceReward(tile)) {
                     continue;
                 }
-                writeProgress(teamId, questId, "claimed", 1, true);
+                writeProgress(teamId, questId, "claimed", TeamService.numberClaim(teamId), true);
                 grantTileRewards(player, chapterId, tile);
                 claimed.add(tile);
             }
@@ -579,6 +605,10 @@ public final class ProgressService {
             grantGuarded(player.getGameProfile().getName(), chapterId, tile.id(), "scroll " + scroll,
                     () -> grantScroll(player, scroll, false));
         }
+        if (tile.rewards().stream().anyMatch(StageReward.class::isInstance)) {
+            grantGuarded(player.getGameProfile().getName(), chapterId, tile.id(), "stages owed from earlier claims",
+                    () -> TeamStages.settle(player));
+        }
     }
 
     /**
@@ -723,7 +753,7 @@ public final class ProgressService {
                 }
                 // Claimed before granting, as in claimTileRewards: a throwing reward must not reopen the pick.
                 writeProgress(teamId, questId, "choice", option, true);
-                writeProgress(teamId, questId, "claimed", 1, true);
+                writeProgress(teamId, questId, "claimed", TeamService.numberClaim(teamId), true);
                 // Sibling non-choice rewards (loot / xp / item / …) grant with the pick — one settle.
                 grantTileRewards(player, chapterId, tile.get());
                 grantGuarded(player.getGameProfile().getName(), chapterId, tileId, "choice option " + option,
@@ -755,6 +785,7 @@ public final class ProgressService {
         invalidateTeam(player.server, teamId);
         // team_flags back `trigger` gates; leaving them behind made reset a no-op for those quests.
         TeamService.clearFlags(teamId);
+        TeamService.restartClaims(teamId);
         PENDING_TEAM_SYNC.remove(teamId);
         // Every teammate's book showed the wiped progress until their next write; refresh them all now.
         flushTeamSync(player.server, teamId);
@@ -827,10 +858,12 @@ public final class ProgressService {
         // DB was just written; drop cache so tileComplete sees fresh completedTasks.
         invalidatePlayer(player.getUUID());
         Set<String> completedTasks = snapshot(player).completedTasks();
-        if (!tileComplete(chapter, tile, completedTasks)) {
+        String questId = ProgressSnapshot.questKey(chapter.id(), tile.id());
+        // Already announced: only a task added to a finished tile gets here again.
+        if (completedTasks.contains(questId + "/tile") || !tileComplete(chapter, tile, completedTasks)) {
             return;
         }
-        writeProgress(teamId, ProgressSnapshot.questKey(chapter.id(), tile.id()), "tile", 1, true);
+        writeProgress(teamId, questId, "tile", 1, true);
         // Rewards wait for an explicit CLAIM / TAKE A·B in the book — never auto-grant here.
         // (Auto-grant made loot feel "missing" because COMPLETED showed reward icons with no button.)
         noteMutation(player, teamId);
@@ -890,16 +923,21 @@ public final class ProgressService {
         invalidateTeam(player.server, teamId);
     }
 
+    /**
+     * Finished once is finished for good: the tile's own row is written when its last task completes, and only failing
+     * or resetting the tile removes it. A pack that adds a task later must not reopen the tile and lock what follows.
+     */
     private static boolean tileComplete(Chapter chapter, Tile tile, Set<String> completedTasks) {
-        if (tile.tasks().isEmpty()) {
-            return completedTasks.contains(ProgressSnapshot.questKey(chapter.id(), tile.id()) + "/tile");
+        String questId = ProgressSnapshot.questKey(chapter.id(), tile.id());
+        if (completedTasks.contains(questId + "/tile")) {
+            return true;
         }
         for (int i = 0; i < tile.tasks().size(); i++) {
-            if (!completedTasks.contains(ProgressSnapshot.questKey(chapter.id(), tile.id()) + "/" + i)) {
+            if (!completedTasks.contains(questId + "/" + i)) {
                 return false;
             }
         }
-        return true;
+        return !tile.tasks().isEmpty();
     }
 
     private static Set<String> computeUnlockedChapters(ServerPlayer player, Set<String> completedTiles) {

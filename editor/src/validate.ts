@@ -2,7 +2,7 @@
 // what makes a quest impossible to finish, so problems show in the editor instead of in game.
 import { commandRewardProblems } from "./commandReward";
 import { descriptionProblems, validItemId } from "./richtext";
-import { chapterGridHeight, chapterGridWidth, gateOp, parentLoops, straightLink, type Chapter, type Reward, type Task } from "./types";
+import { chapterGridHeight, chapterGridWidth, gateOp, parentLoops, straightLink, type Chapter, type ForkText, type Reward, type Task } from "./types";
 
 /** A resource location, with or without its namespace (the game reads "stone" as minecraft:stone). */
 const RESOURCE = /^([a-z0-9_.-]+:)?[a-z0-9_./-]+$/;
@@ -88,6 +88,15 @@ function checkReward(where: string, reward: Reward, errors: string[]) {
   }
 }
 
+function checkForkText(where: string, fork: ForkText, errors: string[]) {
+  for (const field of ["title", "subtitle", "button", "tag"] as const) {
+    if (fork[field] !== undefined && typeof fork[field] !== "string") errors.push(`${where}: ${field} must be text`);
+  }
+  if (fork.body !== undefined && !(Array.isArray(fork.body) && fork.body.every((line) => typeof line === "string"))) {
+    errors.push(`${where}: body must be a list of lines`);
+  }
+}
+
 /** Problems with {@code next}, judged against the whole pack {@code all} (for duplicate ids and parent loops). */
 export function validate(next: Chapter, all: Chapter[] = [next]): string[] {
   const errors: string[] = [];
@@ -119,6 +128,7 @@ export function validate(next: Chapter, all: Chapter[] = [next]): string[] {
     (tile.tasks ?? []).forEach((task, i) => checkTask(`${name} task ${i + 1} (${task.type})`, task, errors));
     (tile.rewards ?? []).forEach((reward, i) => checkReward(`${name} reward ${i + 1} (${reward.type})`, reward, errors));
     descriptionProblems(tile.description).forEach((problem) => errors.push(`${name} description: ${problem}`));
+    if (tile.fork) checkForkText(`${name} fork text`, tile.fork, errors);
   }
   const byTileId = new Map(tiles.map((tile) => [tile.id, tile]));
   for (const link of links) {

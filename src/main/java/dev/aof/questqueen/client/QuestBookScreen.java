@@ -8,6 +8,7 @@ import dev.aof.questqueen.data.Chapter;
 import dev.aof.questqueen.data.ChapterBackground;
 import dev.aof.questqueen.data.ChapterIntro;
 import dev.aof.questqueen.data.ChapterTree;
+import dev.aof.questqueen.data.ForkText;
 import dev.aof.questqueen.data.Icon;
 import dev.aof.questqueen.data.Link;
 import dev.aof.questqueen.data.QuestDefinitions;
@@ -1786,7 +1787,7 @@ public class QuestBookScreen extends Screen {
         }
         boolean hasIcon = tile.icon().isPresent();
         String objective = locked ? "???" : tileObjective(tile);
-        String title2 = locked ? "COMPLETE PREVIOUS" : "";
+        String title2 = !locked ? "" : ClientQuestState.waitsElsewhere(chapter, tile) ? "LOCKED ELSEWHERE" : "COMPLETE PREVIOUS";
         String progress = "";
         if (visual == TileVisual.FAILED) {
             progress = ClientQuestState.taskProgressLabel(chapter, tile);
@@ -2488,18 +2489,13 @@ public class QuestBookScreen extends Screen {
         }
         List<String> keys = ClientQuestState.unresolvedXorKeys();
         String focus = keys.isEmpty() ? "" : keys.getFirst();
-        String label = focus.isEmpty() ? "CHOOSE PATH" : "CHOOSE PATH · " + shortXorLabel(focus);
+        String label = focus.isEmpty() ? "CHOOSE PATH" : "CHOOSE PATH · " + ClientQuestState.xorLabel(focus);
         int w = Math.min(contentWidth() - 16, pillW(label) + 16);
         int x = boardLeft() + Math.max(8, (contentWidth() - w) / 2);
         int y = height - 22;
         MockChrome.box(graphics, x, y, w, 14, QuestColors.CARD);
         MockChrome.frame(graphics, x, y, w, 14, QuestColors.XOR_EDGE);
         drawButtonLabel(graphics, x, y, w, 14, label, QuestColors.TEXT);
-    }
-
-    private static String shortXorLabel(String key) {
-        int slash = key.lastIndexOf('/');
-        return slash < 0 ? key : key.substring(slash + 1).toUpperCase(Locale.ROOT);
     }
 
     /** Mock cards use the quest title; progress only when the task is counted. */
@@ -3107,30 +3103,23 @@ public class QuestBookScreen extends Screen {
         }
         boolean xor = modal == ModalKind.XOR;
         int edge = xor ? QuestColors.XOR_EDGE : QuestColors.MODAL_PINK;
-        String tag = xor ? "XOR QUEST COMPLETE" : "LOCKED";
+        ForkText fork = ClientQuestState.forkText(chapter, modalTileId);
+        String tag = xor ? fork.tag() : "LOCKED";
         // Troi: LOCKED tab + CONGRATULATIONS was copy dissonance — GOTCHA is a soft no, XOR keeps the win line.
-        String title = xor ? "CONGRATULATIONS" : "NOT YET";
-        String sub = xor ? "YOU TOTALLY SMASHED THAT QUEST (YAY)" : "I BET YOU ALWAYS WIN AT PEA-KNUCKLE";
-        int lockers = 0;
-        if (!xor && chapter != null && modalTileId != null && !modalTileId.isEmpty()) {
-            var lockedTile = chapter.tile(modalTileId);
-            if (lockedTile.isPresent()) {
-                lockers = ClientQuestState.incompleteParents(chapter, lockedTile.get()).size();
-            }
-        }
+        String title = xor ? fork.title() : "NOT YET";
+        String sub = xor ? fork.subtitle() : "I BET YOU ALWAYS WIN AT PEA-KNUCKLE";
         List<String> paras = xor
-                ? List.of("NOW IT'S TIME TO MAKE AN IMPORTANT DECISION",
-                "THERE IS A FORK IN THE QUESTLINE, YOU MAY ONLY CHOOSE ONE DIRECTION (THE OTHER WILL BE LOCKED)")
+                ? fork.body()
                 : (modalTileId == null || modalTileId.isEmpty())
                 ? List.of("THIS CHAPTER IS STILL LOCKED", "COMPLETE THE QUESTS THAT UNLOCK IT FIRST")
-                : List.of("TO UNLOCK THE NEXT QUEST YOU MUST COMPLETE ALL OF THE QUESTS LOCKING IT (" + lockers + ")");
+                : lockedParas(modalTileId);
         int w = xor ? 252 : 228;
         int inner = w - 28;
         List<String> body = new ArrayList<>();
         for (String para : paras) {
             body.addAll(wrapLines(para, inner));
         }
-        String btn = xor ? "UNDERSTOOD" : "GOTCHA";
+        String btn = xor ? fork.button() : "GOTCHA";
         int btnW = pillW(btn);
         int btnH = 12;
         int headerW = tabWidth(tag, w - 20);
@@ -3143,6 +3132,17 @@ public class QuestBookScreen extends Screen {
         int y = (height - h) / 2;
         return new ModalLayout(x, y, w, h, x + (w - btnW) / 2, y + h - 8 - btnH, btnW, btnH,
                 0, 0, headerW, edge, tag, title, sub, btn, body, 0, 0);
+    }
+
+    /** Which quests hold a locked one back, or only how many when the book can't name any. */
+    private List<String> lockedParas(String tileId) {
+        Optional<Tile> locked = chapter == null ? Optional.empty() : chapter.tile(tileId);
+        List<String> lines = locked.map(tile -> ClientQuestState.lockLines(ClientQuestState.lockReasons(chapter, tile))).orElse(List.of());
+        if (!lines.isEmpty()) {
+            return lines;
+        }
+        int lockers = locked.map(tile -> ClientQuestState.incompleteParents(chapter, tile).size()).orElse(0);
+        return List.of("TO UNLOCK THE NEXT QUEST YOU MUST COMPLETE ALL OF THE QUESTS LOCKING IT (" + lockers + ")");
     }
 
     private boolean claimAllUnlocked(Tile tile) {
@@ -4290,7 +4290,8 @@ public class QuestBookScreen extends Screen {
         String label = "SUBMIT";
         for (int i = 0; i < tile.tasks().size(); i++) {
             Task task = tile.tasks().get(i);
-            if (needsClaim(task.type()) && !ClientQuestState.progress.taskCompleted(questId, Integer.toString(i))) {
+            if (!tileDone && needsClaim(task.type())
+                    && !ClientQuestState.progress.taskCompleted(questId, Integer.toString(i))) {
                 action = true;
                 label = actionLabel(task.type());
                 break;

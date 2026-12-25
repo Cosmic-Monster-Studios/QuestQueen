@@ -46,6 +46,8 @@ export interface Reward {
 export interface JumpTarget { chapter: string; tile: string; }
 export interface HiddenUntil { type: string; id: string; }
 export interface ChapterIntro { image?: string; body?: string; }
+/** A pack's own words for the pop-up that opens when this quest leads to a fork; what is left out keeps the book's. */
+export interface ForkText { title?: string; subtitle?: string; body?: string[]; button?: string; tag?: string; }
 export interface Tile {
   id: string;
   pos: GridPos;
@@ -60,6 +62,7 @@ export interface Tile {
   required_stage?: string;
   /** Parents not drawn as links (too far away, or in another chapter); kept as written. */
   requires?: { op?: string; conditions?: LinkCondition[] };
+  fork?: ForkText;
 }
 export type LinkCondition = { type: string; id: string };
 export interface Link { from: string; to: string; gate?: string | { op: string; conditions?: LinkCondition[] }; }

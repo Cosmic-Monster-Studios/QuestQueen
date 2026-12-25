@@ -103,6 +103,13 @@ public final class ProgressDatabase {
                           flag TEXT NOT NULL,
                           PRIMARY KEY (team_id, flag)
                         )""");
+                statement.executeUpdate("""
+                        CREATE TABLE IF NOT EXISTS player_team (
+                          player_uuid TEXT PRIMARY KEY,
+                          team_id TEXT NOT NULL,
+                          claims_seen INTEGER NOT NULL,
+                          claims_last INTEGER NOT NULL
+                        )""");
             }
             QuestQueen.LOGGER.info("Opened quest progress database at {}", db.toAbsolutePath());
         } catch (Exception exception) {
